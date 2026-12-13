@@ -1,0 +1,335 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<title>Cam Duel GPS</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;margin:0;background:#070a12;color:#eef2fa;font-family:system-ui,-apple-system,"Noto Sans Thai",sans-serif;overscroll-behavior:none}
+body{background:radial-gradient(120% 60% at 50% -10%,#2a1030 0,#070a12 60%) fixed}
+#lobby{max-width:440px;margin:0 auto;padding:28px 18px}
+.logo{font-size:44px;font-weight:900;letter-spacing:3px;font-style:italic;text-shadow:0 0 24px #ff475788}
+.logo b{color:#ff4757}
+.tag{opacity:.65;margin:2px 0 18px}
+.card{background:linear-gradient(160deg,#ffffff14,#ffffff06);border:1px solid #ffffff22;border-radius:20px;padding:18px;margin:14px 0;backdrop-filter:blur(10px)}
+button,input,select{font:inherit;border-radius:14px;border:1px solid #ffffff2a;padding:15px;width:100%;background:#0c1220;color:#eef2fa}
+button.p{background:linear-gradient(135deg,#ff4757,#ff2e63);border:0;font-weight:800;font-size:17px;letter-spacing:1px;box-shadow:0 8px 24px #ff475766;color:#fff}
+button:active{transform:scale(.97)}
+input{text-align:center;letter-spacing:10px;font-size:26px;font-weight:700;margin-bottom:10px}
+.row{display:flex;gap:10px}
+.sw{height:54px;flex:1;padding:0;border:3px solid transparent;border-radius:16px;box-shadow:0 0 0 #0000}
+.sw.on{border-color:#fff;box-shadow:0 0 18px currentColor}
+small{display:block;opacity:.65;margin-top:8px;line-height:1.5}
+#game{display:none;position:fixed;inset:0}
+canvas{width:100%;height:100%;display:block}
+#fire{position:absolute;right:20px;bottom:calc(34px + env(safe-area-inset-bottom,0px));width:100px;height:100px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#ff8a96,#ff2e4d 60%,#a3001f);border:3px solid #ffffffcc;color:#fff;font-weight:900;font-size:18px;letter-spacing:2px;padding:0;box-shadow:0 0 28px #ff4757aa,inset 0 -6px 12px #0006}
+#tools{position:absolute;left:12px;top:calc(10px + env(safe-area-inset-top,0px));display:flex;gap:8px}
+#tools button{width:auto;padding:8px 14px;background:#0009;border-radius:20px;font-size:13px;backdrop-filter:blur(6px)}
+video{display:none}
+</style>
+</head>
+<body>
+<div id="lobby">
+  <div class="logo">CAM<b>DUEL</b></div><div class="tag">ยิงเพื่อนตัวจริงผ่านกล้อง GPS และเข็มทิศ</div>
+  <div class="card">
+    <b>เลือกสีทีมของคุณ</b>
+    <div class="row" id="sws" style="margin-top:10px"></div>
+    <b style="display:block;margin-top:14px">วิธีตรวจว่ายิงโดน</b>
+    <select id="mode" style="margin-top:8px">
+      <option value="both">GPS + เข็มทิศ หรือ สี (อย่างใดอย่างหนึ่ง)</option>
+      <option value="geo">GPS + เข็มทิศ อย่างเดียว</option>
+      <option value="color">สีจากกล้อง อย่างเดียว</option>
+    </select>
+    <small>ระยะยิง GPS สูงสุด 50 เมตร ใช้นอกอาคารจะแม่นกว่า</small>
+  </div>
+  <div class="card">
+    <button class="p" id="create">สร้างห้องใหม่</button>
+    <div style="text-align:center;margin:10px 0;opacity:.6">หรือ</div>
+    <input id="code" inputmode="numeric" maxlength="4" placeholder="รหัสห้อง">
+    <button id="join">เข้าร่วมห้อง</button>
+    <small id="err"></small>
+  </div>
+</div>
+
+<div id="game">
+  <canvas id="cv"></canvas>
+  <div id="tools"><button id="vrb">VR</button><button id="exit">ออก</button></div>
+  <button id="fire">ยิง</button>
+</div>
+<video id="vid" playsinline muted autoplay></video>
+
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script>
+const $=s=>document.querySelector(s);
+const COLORS={
+  red:{n:"แดง",c:"#ff3b3b",h:[[340,360],[0,16]]},
+  blue:{n:"น้ำเงิน",c:"#2f6bff",h:[[205,255]]},
+  green:{n:"เขียว",c:"#22c55e",h:[[95,155]]},
+  yellow:{n:"เหลือง",c:"#facc15",h:[[42,68]]}
+};
+const me={id:Math.random().toString(36).slice(2,8),color:"red",hp:100,lat:null,lon:null,acc:99};
+const players={};              // id -> {id,color,hp,lat,lon,acc,ts}
+let heading=null,peer=null,conns=[],isHost=false,code="",running=false,vr=false;
+let hitT=0,lastShot=0,flash=0,toast="",toastT=0,watchId=null,tick=null,dpr=devicePixelRatio||1;
+const vid=$("#vid"),cv=$("#cv"),ctx=cv.getContext("2d");
+const probe=document.createElement("canvas");probe.width=probe.height=32;
+const pctx=probe.getContext("2d",{willReadFrequently:true});
+
+Object.entries(COLORS).forEach(([k,v])=>{
+  const b=document.createElement("button");b.className="sw"+(k===me.color?" on":"");b.style.background=v.c;
+  b.onclick=()=>{me.color=k;[...$("#sws").children].forEach(x=>x.classList.remove("on"));b.classList.add("on")};
+  $("#sws").appendChild(b);
+});
+const say=t=>{toast=t;toastT=Date.now()+1800};
+const err=t=>$("#err").textContent=t;
+
+// ---------- sensors ----------
+async function askMotion(){
+  try{
+    if(window.DeviceOrientationEvent&&DeviceOrientationEvent.requestPermission){
+      const r=await DeviceOrientationEvent.requestPermission();
+      if(r!=="granted")return false;
+    }
+  }catch(e){return false}
+  const h=e=>{
+    if(e.webkitCompassHeading!=null)heading=e.webkitCompassHeading;       // iOS
+    else if(e.absolute&&e.alpha!=null)heading=(360-e.alpha)%360;          // Android
+  };
+  addEventListener("deviceorientationabsolute",h,true);
+  addEventListener("deviceorientation",h,true);
+  return true;
+}
+function startGeo(){
+  if(!navigator.geolocation)return;
+  watchId=navigator.geolocation.watchPosition(p=>{
+    me.lat=p.coords.latitude;me.lon=p.coords.longitude;me.acc=p.coords.accuracy;
+  },()=>{},{enableHighAccuracy:true,maximumAge:500,timeout:10000});
+}
+async function startCamera(){
+  const s=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:"environment"}},audio:false});
+  vid.srcObject=s;await vid.play();
+}
+
+// ---------- geo math ----------
+const rad=d=>d*Math.PI/180;
+function distBearing(la1,lo1,la2,lo2){
+  const R=6371000,dLa=rad(la2-la1),dLo=rad(lo2-lo1);
+  const a=Math.sin(dLa/2)**2+Math.cos(rad(la1))*Math.cos(rad(la2))*Math.sin(dLo/2)**2;
+  const d=2*R*Math.asin(Math.sqrt(a));
+  const y=Math.sin(dLo)*Math.cos(rad(la2));
+  const x=Math.cos(rad(la1))*Math.sin(rad(la2))-Math.sin(rad(la1))*Math.cos(rad(la2))*Math.cos(dLo);
+  return {d,b:(Math.atan2(y,x)*180/Math.PI+360)%360};
+}
+const angDiff=(a,b)=>Math.abs(((a-b+540)%360)-180);
+function geoHit(p){
+  if(heading==null||me.lat==null||p.lat==null)return false;
+  const {d,b}=distBearing(me.lat,me.lon,p.lat,p.lon);
+  if(d>50||d<1)return false;
+  const err=Math.atan((me.acc+(p.acc||10))/Math.max(d,3))*180/Math.PI;
+  return angDiff(heading,b)<=Math.min(30,Math.max(12,err));
+}
+
+// ---------- color detect ----------
+function matches(r,g,b,col){
+  const mx=Math.max(r,g,b),mn=Math.min(r,g,b),d=mx-mn;
+  if(mx<90||d/mx<0.5)return false;
+  let h;
+  if(mx===r)h=60*(((g-b)/d+6)%6);else if(mx===g)h=60*((b-r)/d+2);else h=60*((r-g)/d+4);
+  return col.h.some(([a,z])=>h>=a&&h<=z);
+}
+function colorHit(col){
+  const w=vid.videoWidth,h=vid.videoHeight;if(!w)return false;
+  const s=Math.min(w,h)*0.22;
+  pctx.drawImage(vid,(w-s)/2,(h-s)/2,s,s,0,0,32,32);
+  const px=pctx.getImageData(0,0,32,32).data;let n=0;
+  for(let i=0;i<px.length;i+=4)if(matches(px[i],px[i+1],px[i+2],col))n++;
+  return n/1024>0.25;
+}
+
+// ---------- network (PeerJS star: host relays) ----------
+function send(msg,except){conns.forEach(c=>{if(c!==except&&c.open)c.send(msg)})}
+function onData(msg,from){
+  if(msg.t==="st"&&msg.id!==me.id){players[msg.id]={...msg,ts:Date.now()}}
+  if(msg.t==="hit"&&msg.to===me.id&&me.hp>0){
+    me.hp=Math.max(0,me.hp-10);flash=Date.now()+300;
+    if(navigator.vibrate)navigator.vibrate(200);
+    pushState();
+  }
+  if(isHost)send(msg,from);
+}
+function pushState(){send({t:"st",id:me.id,color:me.color,hp:me.hp,lat:me.lat,lon:me.lon,acc:me.acc})}
+function wire(c){
+  conns.push(c);
+  c.on("open",pushState);
+  c.on("data",d=>onData(d,c));
+  c.on("close",()=>{conns=conns.filter(x=>x!==c)});
+}
+function connect(c,host){
+  return new Promise((ok,fail)=>{
+    isHost=host;code=c;
+    peer=host?new Peer("camduel-"+c):new Peer();
+    peer.on("error",e=>fail(e));
+    if(host){
+      peer.on("open",()=>ok());
+      peer.on("connection",wire);
+    }else{
+      peer.on("open",()=>{
+        const conn=peer.connect("camduel-"+c,{reliable:true});
+        wire(conn);
+        conn.on("open",()=>ok());
+        setTimeout(()=>fail(new Error("timeout")),8000);
+      });
+    }
+  });
+}
+
+// ---------- flow ----------
+async function enter(c,host){
+  const motion=askMotion();            // must start inside the tap handler (iOS)
+  try{
+    await motion;
+    await startCamera();
+    startGeo();
+    await connect(c,host);
+  }catch(e){
+    err(e&&e.type==="unavailable-id"?"รหัสนี้ถูกใช้แล้ว ลองสร้างใหม่":"เชื่อมต่อไม่ได้: "+(e.message||e.type||e.name));
+    cleanup();return;
+  }
+  me.hp=100;
+  $("#lobby").style.display="none";$("#game").style.display="block";
+  running=true;resize();requestAnimationFrame(loop);
+  tick=setInterval(pushState,1000);
+}
+function cleanup(){
+  running=false;clearInterval(tick);
+  if(vid.srcObject)vid.srcObject.getTracks().forEach(t=>t.stop());
+  if(watchId!=null)navigator.geolocation.clearWatch(watchId);
+  if(peer)peer.destroy();
+  peer=null;conns=[];Object.keys(players).forEach(k=>delete players[k]);
+  $("#game").style.display="none";$("#lobby").style.display="block";
+}
+$("#create").onclick=()=>enter(String(Math.floor(1000+Math.random()*9000)),true);
+$("#join").onclick=()=>{const c=$("#code").value.trim();if(c.length!==4){err("ใส่รหัส 4 หลัก");return}enter(c,false)};
+$("#exit").onclick=cleanup;
+$("#vrb").onclick=()=>{vr=!vr;$("#vrb").textContent=vr?"ปกติ":"VR"};
+function resize(){cv.width=innerWidth*dpr;cv.height=innerHeight*dpr}
+addEventListener("resize",resize);
+
+// ---------- shooting ----------
+function alive(){
+  const now=Date.now();
+  return Object.values(players).filter(p=>now-p.ts<6000);
+}
+function fire(){
+  const now=Date.now();
+  if(now-lastShot<600||me.hp<=0)return;
+  lastShot=now;flash=now+80;
+  if(navigator.vibrate)navigator.vibrate(30);
+  const mode=$("#mode").value;
+  for(const p of alive().filter(p=>p.hp>0)){
+    const g=mode!=="color"&&geoHit(p);
+    const c=mode!=="geo"&&COLORS[p.color]&&colorHit(COLORS[p.color]);
+    if(g||c){
+      hitT=now;say("โดน! "+(COLORS[p.color]?COLORS[p.color].n:""));
+      send({t:"hit",to:p.id});
+      return;
+    }
+  }
+  say("พลาด");
+}
+$("#fire").addEventListener("pointerdown",e=>{e.stopPropagation();fire()});
+cv.addEventListener("pointerdown",()=>{if(vr)fire()});
+
+// ---------- render ----------
+function rr(x,y,w,h,r){ctx.beginPath();ctx.moveTo(x+r,y);ctx.arcTo(x+w,y,x+w,y+h,r);ctx.arcTo(x+w,y+h,x,y+h,r);ctx.arcTo(x,y+h,x,y,r);ctx.arcTo(x,y,x+w,y,r);ctx.closePath()}
+function lg(x0,y0,x1,y1,st){const g=ctx.createLinearGradient(x0,y0,x1,y1);st.forEach((c,i)=>g.addColorStop(i/(st.length-1),c));return g}
+function gun(x,y,w,h){
+  const s=Math.min(h/420,w/520)*1.25,k=Math.max(0,1-(Date.now()-lastShot)/160),col=COLORS[me.color].c;
+  ctx.save();
+  ctx.translate(x+w*0.70+k*12*s,y+h*0.86+k*30*s);ctx.rotate(-0.1-k*0.12);ctx.scale(s,s);
+  ctx.shadowColor="#000c";ctx.shadowBlur=24;
+  ctx.fillStyle=lg(0,0,0,170,["#3a4150","#14181f"]);rr(-34,-6,66,176,16);ctx.fill();          // grip
+  ctx.shadowBlur=0;ctx.strokeStyle="#ffffff14";ctx.lineWidth=2;
+  for(let i=0;i<6;i++){ctx.beginPath();ctx.moveTo(-26,30+i*20);ctx.lineTo(24,22+i*20);ctx.stroke()}
+  ctx.strokeStyle=lg(0,0,0,60,["#5b6577","#20252f"]);ctx.lineWidth=9;ctx.beginPath();ctx.arc(-58,22,30,-.2,1.9);ctx.stroke(); // guard
+  ctx.fillStyle="#11151c";rr(-70,22,18,10,4);ctx.fill();
+  ctx.fillStyle=lg(0,-80,0,0,["#c9d2e3","#7b8598","#2b303b"]);rr(-205,-78,268,76,16);ctx.fill();   // slide
+  ctx.fillStyle=lg(0,-78,0,-50,["#ffffff55","#0000"]);rr(-200,-76,258,26,12);ctx.fill();
+  ctx.fillStyle=lg(0,-2,0,-30,["#1a1e27","#3a4252"]);rr(-205,-30,268,28,10);ctx.fill();            // lower frame
+  ctx.fillStyle="#0e1117";rr(-232,-62,42,44,9);ctx.fill();rr(-232,-62,42,44,9);                 // muzzle
+  ctx.fillStyle="#05070b";ctx.beginPath();ctx.arc(-232,-40,11,0,7);ctx.fill();
+  ctx.shadowColor=col;ctx.shadowBlur=16;ctx.fillStyle=col;rr(-168,-50,170,9,4);ctx.fill();         // team glow strip
+  ctx.fillRect(-120,-66,3,10);ctx.shadowBlur=0;
+  ctx.fillStyle="#1b2029";rr(-150,-92,22,14,3);ctx.fill();rr(20,-92,22,14,3);ctx.fill();          // sights
+  ctx.fillStyle=col;ctx.fillRect(-146,-90,14,3);
+  if(k>0.35){                                                                                      // muzzle flash
+    const f=ctx.createRadialGradient(-240,-40,4,-240,-40,130*k);
+    f.addColorStop(0,"#fff");f.addColorStop(.25,"#ffd27a");f.addColorStop(.6,"#ff6a3acc");f.addColorStop(1,"#ff6a3a00");
+    ctx.fillStyle=f;ctx.beginPath();ctx.arc(-240,-40,130*k,0,7);ctx.fill();
+  }
+  ctx.restore();
+}
+function view(x,y,w,h){
+  const vw=vid.videoWidth,vh=vid.videoHeight,mode=$("#mode").value;
+  ctx.save();ctx.beginPath();ctx.rect(x,y,w,h);ctx.clip();
+  if(vw){const sc=Math.max(w/vw,h/vh),dw=vw*sc,dh=vh*sc;ctx.drawImage(vid,x+(w-dw)/2,y+(h-dh)/2,dw,dh)}
+  const cx=x+w/2,cy=y+h/2,u=Math.min(w,h)/100;
+  const v=ctx.createRadialGradient(cx,cy,h*0.32,cx,cy,h*0.95);v.addColorStop(0,"#0000");v.addColorStop(1,"#000b");
+  ctx.fillStyle=v;ctx.fillRect(x,y,w,h);
+  // crosshair (turns red when GPS lock on a target)
+  const lock=mode!=="color"&&alive().some(p=>p.hp>0&&geoHit(p)),cc=lock?"#ff4757":"#ffffff";
+  ctx.strokeStyle=cc;ctx.fillStyle=cc;ctx.lineWidth=2.4*dpr;ctx.shadowColor=cc;ctx.shadowBlur=10*dpr;
+  const r=u*6.5;ctx.beginPath();ctx.arc(cx,cy,r,0,7);
+  [[1,0],[-1,0],[0,1],[0,-1]].forEach(([a,b])=>{ctx.moveTo(cx+a*r*.7,cy+b*r*.7);ctx.lineTo(cx+a*r*1.9,cy+b*r*1.9)});
+  ctx.stroke();ctx.beginPath();ctx.arc(cx,cy,2.2*dpr,0,7);ctx.fill();ctx.shadowBlur=0;
+  const hk=1-(Date.now()-hitT)/380;
+  if(hk>0){ctx.strokeStyle="#ff4757";ctx.lineWidth=4*dpr;const d=r*(1.1+(1-hk)*.5),e=r*.45;ctx.beginPath();
+    [[1,1],[-1,1],[1,-1],[-1,-1]].forEach(([a,b])=>{ctx.moveTo(cx+a*d,cy+b*d);ctx.lineTo(cx+a*(d+e),cy+b*(d+e))});ctx.stroke()}
+  // top status
+  ctx.textAlign="center";ctx.font="bold "+13*dpr+"px system-ui";
+  const gt=me.lat==null?"GPS…":"GPS ±"+Math.round(me.acc)+"m",ht=heading==null?"ทิศ -":"ทิศ "+Math.round(heading)+"°",txt="ห้อง "+code+"   "+gt+"   "+ht;
+  const tw=ctx.measureText(txt).width+28*dpr,ty=y+(vr?10:14)*dpr;
+  ctx.fillStyle="#000a";rr(cx-tw/2,ty,tw,26*dpr,13*dpr);ctx.fill();ctx.fillStyle="#fff";ctx.fillText(txt,cx,ty+18*dpr);
+  // enemies
+  let ey=y+(vr?50:62)*dpr;ctx.textAlign="left";ctx.font="bold "+12*dpr+"px system-ui";
+  for(const p of alive()){
+    const col=COLORS[p.color];if(!col)continue;
+    let d=me.lat!=null&&p.lat!=null?Math.round(distBearing(me.lat,me.lon,p.lat,p.lon).d)+"m":"";
+    ctx.fillStyle="#000a";rr(x+10*dpr,ey,132*dpr,34*dpr,10*dpr);ctx.fill();
+    ctx.fillStyle=col.c;ctx.beginPath();ctx.arc(x+26*dpr,ey+12*dpr,6*dpr,0,7);ctx.fill();
+    ctx.fillStyle="#fff";ctx.fillText(col.n+"  "+d,x+38*dpr,ey+16*dpr);
+    ctx.fillStyle="#fff3";rr(x+20*dpr,ey+24*dpr,112*dpr,5*dpr,3*dpr);ctx.fill();
+    ctx.fillStyle=col.c;if(p.hp>0){rr(x+20*dpr,ey+24*dpr,112*dpr*p.hp/100,5*dpr,3*dpr);ctx.fill()}
+    ey+=40*dpr;
+  }
+  // my health
+  const bw=Math.min(w*0.42,200*dpr),bx=x+14*dpr,by=y+h-48*dpr;
+  ctx.fillStyle="#000b";rr(bx-6*dpr,by-24*dpr,bw+12*dpr,48*dpr,14*dpr);ctx.fill();
+  ctx.fillStyle="#fff";ctx.font="bold "+13*dpr+"px system-ui";ctx.fillText("❤ HP "+me.hp,bx,by-8*dpr);
+  ctx.fillStyle="#ffffff22";rr(bx,by,bw,12*dpr,6*dpr);ctx.fill();
+  if(me.hp>0){ctx.fillStyle=lg(bx,0,bx+bw,0,me.hp>50?["#22c55e","#a3e635"]:me.hp>25?["#f59e0b","#fbbf24"]:["#dc2626","#ff4757"]);rr(bx,by,Math.max(12*dpr,bw*me.hp/100),12*dpr,6*dpr);ctx.fill()}
+  gun(x,y,w,h);
+  ctx.textAlign="center";ctx.font="900 "+26*dpr+"px system-ui";ctx.fillStyle="#fff";ctx.shadowColor="#000";ctx.shadowBlur=8*dpr;
+  if(toast&&Date.now()<toastT)ctx.fillText(toast,cx,cy-r*2.6);
+  ctx.restore();
+}
+function banner(t){
+  const W=cv.width,H=cv.height;
+  ctx.fillStyle="#000a";ctx.fillRect(0,0,W,H);ctx.fillStyle="#fff";
+  ctx.font="bold "+40*dpr+"px system-ui";ctx.textAlign="center";ctx.fillText(t,W/2,H/2);
+}
+function loop(){
+  if(!running)return;
+  const W=cv.width,H=cv.height;
+  ctx.clearRect(0,0,W,H);
+  if(vr){view(0,0,W/2,H);view(W/2,0,W/2,H)}else view(0,0,W,H);
+  if(Date.now()<flash){const g=ctx.createRadialGradient(W/2,H/2,H*.2,W/2,H/2,H*.8);g.addColorStop(0,"#ff000000");g.addColorStop(1,"#ff0000bb");ctx.fillStyle=g;ctx.fillRect(0,0,W,H)}
+  const others=alive();
+  if(me.hp<=0)banner("แพ้แล้ว");
+  else if(others.length&&others.every(p=>p.hp<=0))banner("คุณชนะ!");
+  requestAnimationFrame(loop);
+}
+</script>
+</body>
+</html>
