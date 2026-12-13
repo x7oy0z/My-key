@@ -38,11 +38,21 @@ video{display:none}
 #game:not(.wt) #wait{display:none}
 #again{display:none;position:absolute;left:50%;top:62%;transform:translateX(-50%);width:auto;padding:14px 30px}
 button:disabled{opacity:.4}
+#cbox{display:flex;gap:10px;justify-content:center;margin-bottom:12px}
+#cbox i{width:58px;height:70px;border-radius:14px;background:#ffffff10;border:2px solid #ffffff2a;font-style:normal;font-size:34px;font-weight:800;display:flex;align-items:center;justify-content:center}
+#cbox i.f{border-color:#ff4757;box-shadow:0 0 14px #ff475766}
+#pad{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:12px}
+#pad button{padding:13px 0;font-size:21px;font-weight:700;background:linear-gradient(160deg,#ffffff1c,#ffffff08)}
+#bar{position:absolute;right:20px;bottom:calc(150px + env(safe-area-inset-bottom,0px));display:flex;flex-direction:column;gap:8px;--tc:#ff4757}
+#game.wt #bar{display:none}
+.gb{width:62px;height:48px;padding:0;border-radius:14px;background:#000b;border:1px solid #fff4;color:#fff;font-size:11px;line-height:1.15;display:flex;flex-direction:column;align-items:center;justify-content:center;backdrop-filter:blur(6px)}
+.gb b{font-size:16px}
+.gb.on{background:linear-gradient(135deg,var(--tc),#000a);border-color:#fff;box-shadow:0 0 16px var(--tc)}
 </style>
 </head>
 <body>
 <div id="lobby">
-  <div class="logo">CAM<b>DUEL</b></div><div class="tag">ยิงเพื่อนตัวจริงผ่านกล้อง GPS และเข็มทิศ · v7</div>
+  <div class="logo">CAM<b>DUEL</b></div><div class="tag">ยิงเพื่อนตัวจริงผ่านกล้อง GPS และเข็มทิศ · v8</div>
   <div class="card">
     <b>เลือกสีทีมของคุณ</b>
     <div class="row" id="sws" style="margin-top:10px"></div>
@@ -57,8 +67,8 @@ button:disabled{opacity:.4}
   <div class="card">
     <button class="p" id="create">สร้างห้องใหม่</button>
     <div style="text-align:center;margin:10px 0;opacity:.6">หรือ</div>
-    <input id="code" inputmode="numeric" maxlength="4" placeholder="รหัสห้อง">
-    <button id="join">เข้าร่วมห้อง</button>
+    <div id="cbox"><i></i><i></i><i></i><i></i></div><div id="pad"></div>
+    <button class="p" id="join">เข้าเกม</button>
     <small id="err"></small>
   </div>
 </div>
@@ -77,6 +87,7 @@ button:disabled{opacity:.4}
   <button class="p" id="again">เล่นอีกรอบ</button>
   <div id="tools"><button id="vrb">VR</button><button id="cvt">🧱</button><button id="exit">ออก</button></div>
   <button id="fire">ยิง</button>
+  <div id="bar"></div>
 </div>
 <video id="vid" playsinline muted autoplay></video>
 
@@ -93,7 +104,7 @@ const COLORS={
 const me={id:Math.random().toString(36).slice(2,8),color:"red",hp:100,gun:"m4",rd:false,pk:false,lat:null,lon:null,acc:99};
 const players={},covers={};let myCv=[];              // id -> {id,color,hp,lat,lon,acc,ts}
 let heading=null,peer=null,conns=[],isHost=false,code="",running=false,vr=false;
-let phase="wait",joinedAt=0,hitT=0,lastShot=0,flash=0,toast="",toastT=0,watchId=null,tick=null,dpr=devicePixelRatio||1;
+let phase="wait",swapT=0,joinedAt=0,hitT=0,lastShot=0,flash=0,toast="",toastT=0,watchId=null,tick=null,dpr=devicePixelRatio||1;
 const vid=$("#vid"),cv=$("#cv"),ctx=cv.getContext("2d");
 const probe=document.createElement("canvas");probe.width=probe.height=32;
 const pctx=probe.getContext("2d",{willReadFrequently:true});
@@ -228,6 +239,7 @@ async function enter(c,host){
   me.hp=100;
   $("#lobby").style.display="none";$("#game").style.display="block";
   phase="wait";me.rd=false;joinedAt=Date.now();Object.keys(players).forEach(k=>delete players[k]);$("#game").classList.add("wt");init3d();running=true;resize();requestAnimationFrame(loop);renderWait();
+  setTimeout(()=>{if(phase==="wait"&&!isHost&&alive().some(p=>p.ph==="play")){me.pk=true;me.rd=true;startPlay()}},1500);
   tick=setInterval(pushState,1000);
 }
 function cleanup(){
@@ -239,7 +251,14 @@ function cleanup(){
   $("#game").style.display="none";$("#lobby").style.display="block";
 }
 $("#create").onclick=()=>enter(String(Math.floor(1000+Math.random()*9000)),true);
-$("#join").onclick=()=>{const c=$("#code").value.trim();if(c.length!==4){err("ใส่รหัส 4 หลัก");return}enter(c,false)};
+let codeVal="";
+function showCode(){[...$("#cbox").children].forEach((e,i)=>{e.textContent=codeVal[i]||"";e.className=codeVal[i]?"f":""})}
+["1","2","3","4","5","6","7","8","9","⌫","0","ล้าง"].forEach(k=>{
+  const b=document.createElement("button");b.textContent=k;
+  b.onclick=()=>{if(k==="⌫")codeVal=codeVal.slice(0,-1);else if(k==="ล้าง")codeVal="";else if(codeVal.length<4)codeVal+=k;showCode();err("")};
+  $("#pad").appendChild(b);
+});
+$("#join").onclick=()=>{if(codeVal.length!==4){err("ใส่รหัส 4 หลัก");return}enter(codeVal,false)};
 $("#exit").onclick=cleanup;
 $("#vrb").onclick=()=>{vr=!vr;$("#vrb").textContent=vr?"ปกติ":"VR"};
 function resize(){cv.width=innerWidth*dpr;cv.height=innerHeight*dpr;if(R)R.setSize(cv.width,cv.height,false)}
@@ -388,15 +407,15 @@ function render3d(W,H){
     holder.position.set(0,.2,-1.2);holder.scale.setScalar(g.ws);holder.rotation.set(.12,(Date.now()/1600)%(Math.PI*2)+Math.PI/2,0);
   }else{
     const t=Date.now()/500;
-    holder.position.set(g.pos[0],g.pos[1]+Math.sin(t)*.003+k*.02,g.pos[2]+k*.06);
-    holder.scale.setScalar(g.sc);holder.rotation.set(sw.x-k*.14,.09+sw.y,-roll*.004);
+    const sk=Math.max(0,1-(Date.now()-swapT)/350);holder.position.set(g.pos[0],g.pos[1]+Math.sin(t)*.003+k*.02-sk*.22,g.pos[2]+k*.06);
+    holder.scale.setScalar(g.sc);holder.rotation.set(sw.x-k*.14+sk*.7,.09+sw.y,-roll*.004);
   }
   flashM.visible=k>.35&&phase==="play";flashL.intensity=flashM.visible?2:0;
   const vs=phase==="play"&&vr?[[0,W/2],[W/2,W/2]]:[[0,W]];
   R.setScissorTest(true);
   vs.forEach(([x,w])=>{R.setViewport(x,0,w,H);R.setScissor(x,0,w,H);cam3.aspect=w/H;cam3.updateProjectionMatrix();R.render(scene,cam3)});
 }
-function startPlay(){if(!me.pk)return;phase="play";me.hp=100;me.rd=false;lastShot=0;$("#game").classList.remove("wt");pushState();setGun(me.gun)}
+function startPlay(){if(!me.pk)return;phase="play";me.hp=100;me.rd=false;lastShot=0;$("#game").classList.remove("wt");pushState();setGun(me.gun);updBar()}
 function toWait(){phase="wait";me.hp=100;me.rd=isHost&&me.pk;$("#game").classList.add("wt");pushState();renderWait()}
 function renderWait(){
   if(phase!=="wait")return;
@@ -445,6 +464,25 @@ function drawCovers(w,cx,cy){
 }
 $("#cvp").onclick=placeCover;$("#cvt").onclick=placeCover;
 $("#cvd").onclick=()=>{myCv.pop();pushState();cvInfo()};
+// ===== in-game weapon switching =====
+const SHORT={glock:"Glock",mp5:"MP5",m4:"M4A1",ar15:"AR-15"};
+function updBar(){
+  const bar=$("#bar");bar.style.setProperty("--tc",COLORS[me.color].c);
+  [...bar.children].forEach(b=>b.classList.toggle("on",b.dataset.g===me.gun));
+}
+function switchGun(id){
+  if(phase!=="play"||id===me.gun||!GUNS[id]||me.hp<=0)return;
+  setGun(id);swapT=Date.now();lastShot=Date.now()-GUNS[id].cd+300;
+  if(navigator.vibrate)navigator.vibrate(15);
+  pushState();updBar();say(GUNS[id].n);
+}
+Object.keys(GUNS).forEach((id,i)=>{
+  const b=document.createElement("button");b.className="gb";b.dataset.g=id;
+  b.innerHTML="<b>"+(i+1)+"</b><span>"+SHORT[id]+"</span>";
+  b.addEventListener("pointerdown",e=>{e.stopPropagation();switchGun(id)});
+  $("#bar").appendChild(b);
+});
+addEventListener("keydown",e=>{const id=Object.keys(GUNS)[+e.key-1];if(id)switchGun(id)});
 $("#again").onclick=()=>{send({t:"wait"});toWait()};
 function rr(x,y,w,h,r){ctx.beginPath();ctx.moveTo(x+r,y);ctx.arcTo(x+w,y,x+w,y+h,r);ctx.arcTo(x+w,y+h,x,y+h,r);ctx.arcTo(x,y+h,x,y,r);ctx.arcTo(x,y,x+w,y,r);ctx.closePath()}
 function lg(x0,y0,x1,y1,st){const g=ctx.createLinearGradient(x0,y0,x1,y1);st.forEach((c,i)=>g.addColorStop(i/(st.length-1),c));return g}
